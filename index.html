@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="처방전/약봉투 이미지에서 자동으로 복약일지를 생성합니다. 공공데이터포털 API로 약품 정보를 조회하여 엑셀 파일로 다운로드합니다.">
+  <title>복약일지 자동 생성기 | Medication Diary Generator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <!-- Pretendard: 한글 최고급 고딕, Playfair Display: 영문 세리프 디스플레이 -->
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;1,400&family=Noto+Serif+KR:wght@400;500;600&family=Pretendard:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <!-- SheetJS for Excel generation (cdnjs - stable, no CORS issues) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <!-- FileSaver.js for reliable file downloads -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+</head>
+<body>
+  <div class="app-container">
+
+    <!-- Header -->
+    <header class="app-header">
+      <span class="app-header__icon">💊</span>
+      <h1 class="app-header__title">복약일지 자동 생성기</h1>
+      <p class="app-header__subtitle">처방전 이미지를 업로드하면 약품 정보를 자동으로 조회하여 복약일지 엑셀을 생성합니다</p>
+    </header>
+
+    <!-- Step 1: API Key -->
+    <section class="card" id="section-apikey">
+      <div class="card__header">
+        <div class="card__icon">🔑</div>
+        <div>
+          <h2 class="card__title">API 키 설정</h2>
+          <p class="card__desc">Gemini API 키를 입력합니다 (이미지 OCR용)</p>
+        </div>
+        <button class="btn btn--secondary btn--sm" id="btn-api-guide" style="margin-left: auto;">
+          📖 API 키 발급 가이드
+        </button>
+      </div>
+
+      <!-- API Key Guide (hidden by default) -->
+      <div class="api-guide" id="api-guide" style="display: none;">
+        <div class="api-guide__content">
+          <h3 class="api-guide__title">📖 Gemini API 키 발급 방법</h3>
+          <ol class="api-guide__steps">
+            <li>
+              <strong>Google AI Studio 접속</strong><br>
+              <a href="https://aistudio.google.com/apikey" target="_blank" class="api-guide__link">
+                👉 https://aistudio.google.com/apikey
+              </a>
+              <span class="api-guide__note">Google 계정으로 로그인 필요</span>
+            </li>
+            <li>
+              <strong>"API 키 만들기" (Create API Key) 클릭</strong><br>
+              <span class="api-guide__note">새 프로젝트 또는 기존 프로젝트 선택</span>
+            </li>
+            <li>
+              <strong>생성된 API 키 복사</strong><br>
+              <span class="api-guide__note">AIza... 형식의 키가 생성됩니다</span>
+            </li>
+            <li>
+              <strong>아래 입력란에 붙여넣기</strong><br>
+              <span class="api-guide__note">키는 브라우저에 자동 저장되며, 외부로 전송되지 않습니다</span>
+            </li>
+          </ol>
+          <div class="api-guide__tip">
+            <strong>💡 참고:</strong> 무료 티어로 충분히 사용 가능합니다. 처방전 1장당 API 1회만 호출합니다.
+          </div>
+        </div>
+      </div>
+
+      <div class="input-group">
+        <label class="input-group__label" for="gemini-api-key">Gemini API Key</label>
+        <input 
+          type="password" 
+          id="gemini-api-key" 
+          class="input-group__input input-group__input--mono" 
+          placeholder="AIza... 형식의 API 키를 입력하세요"
+          autocomplete="off"
+        >
+        <div class="api-key-status" id="gemini-key-status">
+          <span class="api-key-status__dot api-key-status__dot--inactive"></span>
+          <span class="api-key-status__text">API 키를 입력해주세요</span>
+        </div>
+      </div>
+
+      <!-- Model Selection -->
+      <div class="input-group" style="margin-top: var(--space-md);">
+        <label class="input-group__label" for="gemini-model-select">Gemini 모델 선택</label>
+        <select id="gemini-model-select" class="input-group__select">
+          <option value="gemini-2.5-flash">⚡ Gemini 2.5 Flash — 빠르고 효율적 (권장)</option>
+          <option value="gemini-2.0-flash">⚡ Gemini 2.0 Flash — 안정적, 서버 과부하 시 대안</option>
+          <option value="gemini-2.5-pro">🧠 Gemini 2.5 Pro — 최고 정확도, 느림</option>
+          <option value="gemini-1.5-flash-latest">⚡ Gemini 1.5 Flash — 구버전, 호환용</option>
+          <option value="gemini-1.5-pro-latest">🧠 Gemini 1.5 Pro — 구버전, 호환용</option>
+        </select>
+        <div class="model-select__hint" id="model-hint">현재 선택: <strong>gemini-2.5-flash</strong> — 빠른 속도와 비용 효율성을 제공합니다</div>
+      </div>
+
+      <div style="margin-top: var(--space-md);">
+        <div class="input-group__label" style="margin-bottom: var(--space-sm);">공공데이터포털 API</div>
+        <div class="builtin-badge">✓ 내장됨 — 약품 정보 조회 API가 설정되어 있습니다</div>
+      </div>
+    </section>
+
+    <!-- Step 2: Image Upload -->
+    <section class="card" id="section-upload">
+      <div class="card__header">
+        <div class="card__icon">📷</div>
+        <div>
+          <h2 class="card__title">처방전 이미지 업로드</h2>
+          <p class="card__desc">처방전, 약봉투, 약국 영수증 등의 이미지를 업로드해주세요</p>
+        </div>
+      </div>
+      <div class="upload-zone" id="upload-zone">
+        <div class="upload-zone__icon">📤</div>
+        <p class="upload-zone__text">이미지를 드래그하여 놓거나 클릭하여 선택하세요</p>
+        <p class="upload-zone__hint">JPG, PNG, WEBP 형식 지원 • 최대 10MB</p>
+        <input type="file" class="upload-zone__input" id="file-input" accept="image/*" multiple>
+      </div>
+      <div class="image-preview" id="image-preview"></div>
+      <div style="margin-top: var(--space-lg); text-align: center; display: flex; justify-content: center; gap: 10px;">
+        <button class="btn btn--primary btn--lg" id="btn-analyze" disabled>
+          🔍 이미지로 분석 시작
+        </button>
+        <button class="btn btn--secondary btn--lg" id="btn-test-data" title="API 에러 시 클릭하여 가상 데이터로 진행">
+          🧪 테스트 데이터 로드
+        </button>
+      </div>
+    </section>
+
+    <!-- Step 3: Progress -->
+    <section class="card" id="section-progress" style="display: none;">
+      <div class="card__header">
+        <div class="card__icon">⚙️</div>
+        <div>
+          <h2 class="card__title">처리 중</h2>
+          <p class="card__desc">이미지를 분석하고 약품 정보를 조회하고 있습니다</p>
+        </div>
+      </div>
+      <ul class="progress-steps progress-steps--visible" id="progress-steps">
+        <li class="progress-step" id="step-ocr">
+          <span class="progress-step__indicator">1</span>
+          <div>
+            <div class="progress-step__label">이미지 OCR 분석</div>
+            <div class="progress-step__sublabel">Gemini Vision API로 처방전 내용을 인식합니다</div>
+          </div>
+        </li>
+        <li class="progress-step" id="step-search">
+          <span class="progress-step__indicator">2</span>
+          <div>
+            <div class="progress-step__label">약품 정보 조회</div>
+            <div class="progress-step__sublabel">공공데이터포털 API로 약품 상세 정보를 검색합니다</div>
+          </div>
+        </li>
+        <li class="progress-step" id="step-complete">
+          <span class="progress-step__indicator">3</span>
+          <div>
+            <div class="progress-step__label">완료</div>
+            <div class="progress-step__sublabel">결과를 확인하고 편집할 수 있습니다</div>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <!-- Step 4: Results -->
+    <div class="results-section" id="results-section">
+      <!-- Patient Info -->
+      <section class="card" id="section-patient">
+        <div class="card__header">
+          <div class="card__icon">👤</div>
+          <div>
+            <h2 class="card__title">기본 정보</h2>
+            <p class="card__desc">OCR로 추출된 정보를 확인하고 수정할 수 있습니다</p>
+          </div>
+        </div>
+        <div class="patient-info">
+          <div class="input-group">
+            <label class="input-group__label" for="patient-name">수급자명</label>
+            <input type="text" id="patient-name" class="input-group__input" placeholder="홍길동">
+          </div>
+          <div class="input-group">
+            <label class="input-group__label" for="patient-ltc-number">장기요양번호 / 등급</label>
+            <input type="text" id="patient-ltc-number" class="input-group__input" placeholder="L1234567890 / 3등급">
+          </div>
+          <div class="input-group">
+            <label class="input-group__label" for="prescription-date">조제일자</label>
+            <input type="text" id="prescription-date" class="input-group__input" placeholder="2026-04-13">
+          </div>
+          <div class="input-group">
+            <label class="input-group__label" for="hospital-name">처방의료기관</label>
+            <input type="text" id="hospital-name" class="input-group__input" placeholder="OO내과의원">
+          </div>
+        </div>
+      </section>
+
+      <!-- Drug List -->
+      <section class="card" id="section-drugs">
+        <div class="card__header">
+          <div class="card__icon">💊</div>
+          <div>
+            <h2 class="card__title">약품 정보</h2>
+            <p class="card__desc">공공데이터 API에서 조회된 약품 정보입니다</p>
+          </div>
+          <button class="btn btn--secondary btn--sm" id="btn-add-drug" style="margin-left: auto;">
+            + 약품 추가
+          </button>
+        </div>
+        <div class="drug-list" id="drug-list">
+          <div class="empty-state" id="drug-empty-state">
+            <div class="empty-state__icon">📋</div>
+            <p class="empty-state__text">이미지를 분석하면 약품 정보가 여기에 표시됩니다</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Download -->
+      <section class="card download-section" id="section-download">
+        <div class="card__header" style="justify-content: center;">
+          <div class="card__icon">📥</div>
+          <div>
+            <h2 class="card__title">엑셀 복약일지 다운로드</h2>
+          </div>
+        </div>
+        <button class="btn btn--primary btn--lg" id="btn-download">
+          📥 복약일지.xlsx 다운로드
+        </button>
+      </section>
+    </div>
+
+    <!-- Disclaimer -->
+    <footer class="disclaimer">
+      <span class="disclaimer__icon">⚠️</span>
+      이 서비스에서 제공하는 의약품 정보는 식품의약품안전처 공공데이터를 기반으로 하며,<br>
+      참고 목적으로만 사용해야 합니다. 정확한 복약 지도는 반드시 담당 약사 또는 의사와 상담하세요.<br>
+      <span style="color: var(--text-muted); font-size: 0.72rem; margin-top: 8px; display: inline-block;">
+        데이터 출처: 식품의약품안전처 의약품 낱알식별 정보 API, e약은요 API
+      </span>
+    </footer>
+  </div>
+
+  <!-- Toast container -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="app.js?v=2.0"></script>
+</body>
+</html>
